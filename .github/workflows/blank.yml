@@ -4,9 +4,15 @@ on:
   push:
   workflow_dispatch:
 
+env:
+  REGISTRY_IMAGE: ghcr.io/aytii09/devops-app
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
 
@@ -27,3 +33,44 @@ jobs:
 
       - name: Build Docker image
         run: docker build -t devops-app:$IMAGE_TAG .
+
+      - name: Deploy container
+        run: |
+          docker stop devops-app || true
+          docker rm devops-app || true
+          docker run -d \
+            --name devops-app \
+            --restart unless-stopped \
+            -p 8080:8080 \
+            devops-app:$IMAGE_TAG
+
+      - name: Integration test
+        run: |
+          expected=$(cat integration-test/health-expected.json)
+
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/actuator/health > /dev/null; then
+              break
+            fi
+            echo "Warte auf App... ($i/30)"
+            sleep 2
+          done
+
+          actual=$(curl -sS http://localhost:8080/actuator/health)
+
+          if [ "$expected" == "$actual" ]; then
+            echo "Integrationstest OK"
+          else
+            echo "Integrationstest FEHLGESCHLAGEN"
+            echo "Erwartet: $expected"
+            echo "Bekommen: $actual"
+            exit 1
+          fi
+
+      - name: Login to registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Push image to registry
+        run: |
+          docker tag devops-app:$IMAGE_TAG $REGISTRY_IMAGE:$IMAGE_TAG
+          docker push $REGISTRY_IMAGE:$IMAGE_TAG
