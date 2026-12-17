@@ -10,5 +10,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Docker testen
-        run: docker run --rm hello-world
+      - name: Set image tag
+        run: echo "IMAGE_TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Gradle build
+        run: |
+          docker run --rm \
+            -u $(id -u):$(id -g) \
+            -v "$PWD":/project \
+            -w /project \
+            -e GRADLE_USER_HOME=/project/.gradle-home \
+            gradle:jdk17 gradle clean build --no-daemon
+
+      - name: Show artifacts
+        run: ls -la build/libs
+
+      - name: Build Docker image
+        run: docker build -t devops-app:$IMAGE_TAG .
